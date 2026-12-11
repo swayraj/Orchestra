@@ -1,0 +1,37 @@
+# Build artifacts
+target/
+build/
+*.class
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# Secrets
+.env
+.env.local
+credentials.json
+*.pem
+*.key
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+
+# Docker volumes
+localstack-data/
+
+# Private project-management files (not for GitHub)
+CLAUDE.md
+Project_to_implement.pdf
+Claude_Project_Realy.docx
