@@ -8,18 +8,96 @@ This file is updated at the end of every day, after that day's work is verified 
 
 ## Current State
 
-*(Not started yet — this section is filled in at the end of Day 1.)*
-
-- **Last completed day:** none
-- **What works right now:** nothing built yet; repo scaffold only
-- **How to verify that:** n/a
-- **In progress / half-done:** n/a
-- **Known compromises / tech debt:** n/a
-- **Immediate next step:** Day 1 — Spring Boot orchestrator skeleton + LocalStack
+- **Last completed day:** Day 1
+- **What works right now:**
+  - `orchestrator/` is a running Spring Boot 4.2.0 (Java 21) app — boots cleanly, `/actuator/health` returns `{"status":"UP"}`.
+  - `SagaOrchestrator.executeSaga()` runs a full 3-step `CompletableFuture` chain (payment → inventory → fulfillment, all stubbed) and returns a `SagaTransaction` marked `COMPLETED`, with all 3 steps recorded and 3 compensation actions queued.
+  - LocalStack is running in Docker with DynamoDB, SQS, and SNS available (auth-token gated — token lives in a local `.env`, not committed).
+- **How to verify that:**
+  ```
+  cd orchestrator
+  .\mvnw.cmd test
+  ```
+  Expect `Tests run: 2, Failures: 0, Errors: 0`, `BUILD SUCCESS`.
+  ```
+  docker ps
+  ```
+  Expect `orchestra-localstack-1` with status `Up ... (healthy)`.
+- **In progress / half-done:** nothing — Day 1 is fully closed out.
+- **Known compromises / tech debt:**
+  - `ExecutorConfig`'s thread pool is a plain `Executors.newFixedThreadPool(10)`, not the PDF's bounded-queue/backpressure design — real sizing deferred to Day 9 (load testing).
+  - All three saga steps (`chargePayment`/`reserveInventory`/`createShipment`) are hardcoded stubs — no real HTTP calls, no real services exist yet (Days 3-4).
+  - `SagaTransaction` exists only in memory for the duration of one `executeSaga()` call — no persistence, no idempotency guard yet (Day 2).
+  - Resilience4j's Spring Boot 4 compatibility is unverified — a watch item for Day 7 (circuit breaker), not yet a confirmed problem.
+- **Immediate next step:** Day 2 — DynamoDB-backed transaction ledger (`TransactionManager`) + idempotency deduplication (`ConcurrentHashMap`), replacing the in-memory-only transaction.
 
 ---
 
 ## Day-by-Day Log
+
+## Day 1 — SAGA orchestrator skeleton: Spring Boot project, LocalStack Docker, SagaOrchestrator with CompletableFuture chain shape, SagaTransaction model
+Commit: `311e551` · Date: 2026-12-13/14
+
+**Built:**
+- `orchestrator/` — standalone Spring Boot 4.2.0 project (Java 21), generated via Spring Initializr (Spring Web + Actuator), group `com.orchestra`, artifact `orchestrator`, base package `com.orchestra.saga`.
+- `pom.xml` — added `software.amazon.awssdk:bom:2.29.26` (import scope, in `<dependencyManagement>`) plus `dynamodb`, `sqs`, `sns` dependencies (no explicit versions — inherited from the BOM).
+- `docker-compose.yml` (repo root) — single `localstack` service, port 4566, `SERVICES=dynamodb,sqs,sns`, auth token wired via `${LOCALSTACK_AUTH_TOKEN}`.
+- `.env` (repo root, gitignored) — holds the real `LOCALSTACK_AUTH_TOKEN`. `.env.example` (committed) documents the variable name only.
+- `com/orchestra/saga/model/` — `SagaTransaction.java` (transactionId, status, createdAt, steps map, toCompensate list, version counter, plus a copy constructor for future optimistic-locking updates), `TransactionStatus.java` (PENDING/COMPENSATING/COMPLETED/FAILED enum), `StepResult.java` (success/failure outcome with static factory methods), `CompensationAction.java` (stepName + description pair).
+- `com/orchestra/saga/config/ExecutorConfig.java` — `@Bean ExecutorService sagaExecutor()`, a fixed pool of 10 threads.
+- `com/orchestra/saga/SagaOrchestrator.java` — `executeSaga()` builds a new `SagaTransaction`, chains `chargePayment` → `reserveInventory` → `createShipment` via `CompletableFuture.supplyAsync`/`.thenCompose`, then `.handle(...)` sets final status to `COMPLETED` or `FAILED`. Each stubbed step records itself in `steps` and queues its own compensation action.
+- `src/test/java/com/orchestra/saga/SagaOrchestratorTest.java` — one test, instantiates `SagaOrchestrator` directly (no Spring context), calls `executeSaga().get()`, asserts `COMPLETED` status, all 3 steps present, 3 compensation actions queued.
+- `application.properties` — `spring.application.name=orchestrator`, `spring.main.banner-mode=off`.
+
+**Decisions made (and why):**
+- **Spring Boot 4.2.0 instead of the PDF's 3.3** — 3.3 is no longer a sane Initializr default by Dec 2026; no part of the SAGA/concurrency design depends on the Spring Boot version, and staying current matters for a portfolio piece. Noted risk: Resilience4j's Spring Boot integration may lag behind a brand-new major version — flagged to check specifically on Day 7, with a fallback plan (wire the plain `resilience4j-circuitbreaker` core library by hand if the Spring Boot 4 starter isn't ready).
+- **No shared parent POM across the four services** — each service's `pom.xml` stays fully self-contained; more repetition, zero coupling between independently-deployed services.
+- **Package base `com.orchestra.saga`** instead of the PDF's placeholder `com.swaraj.saga` — matches the project's actual name, "Orchestra".
+- **`CLAUDE.md` and the two source design docs (PDF/docx) excluded from GitHub** via `.gitignore`, per explicit user request — kept local-only, folded into this same Day 1 commit (amended) rather than added as a separate commit, since nothing had been pushed to a remote yet.
+- **`ExecutorConfig` uses a plain `Executors.newFixedThreadPool(10)` today**, not yet the PDF's bounded `ThreadPoolExecutor` + `LinkedBlockingQueue` + `CallerRunsPolicy` backpressure design — deferred until Day 9's load test gives real numbers to size against, rather than guessing now.
+- **`executeSaga()` takes no parameters** — there's no real `Order` request DTO yet (that arrives once Day 2+ needs a real API shape); today's version always runs the same hardcoded stub chain, just to prove the wiring.
+- **`SagaOrchestratorTest` builds the orchestrator via `new`, not `@SpringBootTest`** — a true unit test per our testing conventions (fast, no Spring context); a plain `ExecutorService` is all it needs.
+
+**What took time / was harder than expected:**
+- Spring Initializr's downloaded zip, once extracted, landed one folder too deep (`orchestrator/orchestrator/...`) — a Windows "Extract All" quirk that wraps contents in a folder named after the zip when extracting into an existing folder. Had to flatten it manually (`mv orchestrator/* .` + remove the empty nested folder).
+- A `pom.xml` edit instruction ("add this block right after `</properties>`") was ambiguous and got pasted right after the *opening* `<properties>` tag instead — nested `<dependencyManagement>` inside `<properties>`, which Maven's XML parser rejects (a `<properties>` element can only contain simple text children, not further nested elements). Took a full file read to spot exactly where the structure broke, since the error message only gave a line/column, not the semantic cause.
+- LocalStack failed silently on the first `docker-compose up -d` — `docker ps` showed nothing running even though Compose reported the container as started. The real cause only surfaced via `docker logs`: LocalStack's current image (as of their 2026.3.0 release) merged the Community and Pro images into one, and now requires a valid `LOCALSTACK_AUTH_TOKEN` even to run the free-tier services (DynamoDB/SQS/SNS) — it exits with code 55 ("License activation failed") without one. This is a licensing change that postdates the original PDF design doc, so it wasn't something the plan anticipated.
+
+**Compromises / shortcuts / tech debt:**
+- Thread pool sizing is a placeholder (`newFixedThreadPool(10)`), not the production backpressure design from the PDF. Real fix: `ThreadPoolExecutor` with a bounded `LinkedBlockingQueue` and `CallerRunsPolicy`, sized via the `2×cores`/`4×cores` formula — planned for Day 9 once load testing shows what's actually needed.
+- All three saga steps are hardcoded stubs (`StepResult.success("stub: ...")`) — no real HTTP calls, no real Payment/Inventory/Fulfillment services exist yet. Real fix: Days 3-4 replace each stub with a `WebClient` call to the corresponding microservice.
+- `SagaTransaction` is not persisted anywhere — it exists only in memory for the lifetime of one `executeSaga()` call, and is lost the moment that call returns. Real fix: Day 2 adds a DynamoDB-backed `TransactionManager`.
+- No idempotency deduplication yet (the `ConcurrentHashMap`-based guard from the design doc). Real fix: also Day 2.
+- Resilience4j + Spring Boot 4 compatibility is unverified, not yet a confirmed problem — just an open question for Day 7.
+
+**Bugs found and fixed:**
+- **Symptom:** `mvnw.cmd dependency:resolve` failed with `Non-parseable POM ... TEXT must be immediately followed by END_TAG` at line 31, column 27. **Root cause:** the AWS SDK BOM's `<dependencyManagement>` block had been nested inside `<properties>` instead of being its own sibling element — `<properties>` can only validly contain simple text elements (like `<java.version>21</java.version>`), not further nested complex elements. **Fix:** moved the `<dependencyManagement>` block to sit as its own top-level element, after `</properties>` closes.
+- **Symptom:** Spring Initializr's generated files ended up at `orchestrator/orchestrator/src/...` instead of `orchestrator/src/...`. **Root cause:** Windows "Extract All" wraps a zip's contents in a folder named after the zip when extracting into a folder that already exists. **Fix:** moved all contents up one level, removed the now-empty nested folder.
+- **Symptom:** `docker-compose up -d` reported the container as "Started," but `docker ps` showed an empty table (nothing running). **Root cause** (found via `docker logs orchestra-localstack-1`): LocalStack's current image requires a valid `LOCALSTACK_AUTH_TOKEN` and exits with code 55 ("License activation failed") without one. **Fix:** created a LocalStack account, generated an auth token, stored it in a new gitignored `.env` file, referenced it in `docker-compose.yml` via `${LOCALSTACK_AUTH_TOKEN}`, and added a committed `.env.example` placeholder so this requirement is documented for anyone else setting the project up.
+
+**Left unfinished / explicitly out of scope for today:**
+- No REST endpoint to trigger `executeSaga()` over HTTP — today's verification is a JUnit test calling the orchestrator directly in-process. An HTTP-triggered order endpoint wasn't part of Day 1's goal; it'll make more sense once Day 2 adds a real transaction ledger and request shape.
+- No DynamoDB table or any actual AWS resource creation yet — LocalStack is running and reachable, but nothing has been provisioned against it.
+- Terraform directories (`terraform/modules/`, `terraform/environments/`) are still just placeholder `.gitkeep` files — no actual Terraform code (that's Days 5-6).
+
+**How to verify this day's work still works (for tomorrow's health check):**
+```
+cd orchestrator
+.\mvnw.cmd test
+```
+Expect: `Tests run: 2, Failures: 0, Errors: 0`, `BUILD SUCCESS`.
+```
+docker ps
+```
+Expect: `orchestra-localstack-1` with status `Up ... (healthy)`.
+Optional full-boot check:
+```
+.\mvnw.cmd spring-boot:run
+curl http://localhost:8080/actuator/health
+```
+Expect: `{"status":"UP"}`.
+
+**Next step:** Day 2 — build the DynamoDB-backed transaction ledger (`TransactionManager`) and idempotency deduplication (`ConcurrentHashMap`), replacing the in-memory-only `SagaTransaction` with real persistence.
 
 <!--
 Template for each entry below. Fill in every section — a blank "Compromises" or

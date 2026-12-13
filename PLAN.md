@@ -37,7 +37,7 @@ Build a production-grade distributed order processing system using the SAGA patt
 
 | Day | Goal | Status |
 |---|---|---|
-| 1 | SAGA orchestrator skeleton: Spring Boot project, LocalStack Docker, `SagaOrchestrator` with CompletableFuture chain shape, `SagaTransaction` model | ⬜ Pending |
+| 1 | SAGA orchestrator skeleton: Spring Boot project, LocalStack Docker, `SagaOrchestrator` with CompletableFuture chain shape, `SagaTransaction` model | ✅ Done |
 | 2 | Transaction ledger (DynamoDB table + client), idempotency dedup (ConcurrentHashMap), unit tests (Testcontainers DynamoDB local) | ⬜ Pending |
 | 3 | Payment + Inventory microservices: REST endpoints (`/charge`, `/refund`, `/reserve`, `/restore`), PostgreSQL persistence | ⬜ Pending |
 | 4 | Fulfillment microservice (`/ship`, `/cancel`) + circuit breaker wiring on orchestrator calls, integration tests (mocked services, full saga flow) | ⬜ Pending |
