@@ -9,6 +9,7 @@ This file is updated at the end of every day, after that day's work is verified 
 ## Current State
 
 - **Last completed day:** Day 1
+- **Repo:** [github.com/swayraj/Orchestra](https://github.com/swayraj/Orchestra) (public). Remote `origin` is set up and everything committed locally as of this entry has been pushed to `main` — run `git status` to confirm nothing's been committed locally since without pushing.
 - **What works right now:**
   - `orchestrator/` is a running Spring Boot 4.2.0 (Java 21) app — boots cleanly, `/actuator/health` returns `{"status":"UP"}`.
   - `SagaOrchestrator.executeSaga()` runs a full 3-step `CompletableFuture` chain (payment → inventory → fulfillment, all stubbed) and returns a `SagaTransaction` marked `COMPLETED`, with all 3 steps recorded and 3 compensation actions queued.
