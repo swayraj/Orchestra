@@ -31,6 +31,14 @@ This file is updated at the end of every day, after that day's work is verified 
   - `SagaTransaction` exists only in memory for the duration of one `executeSaga()` call — no persistence, no idempotency guard yet (Day 2).
   - Resilience4j's Spring Boot 4 compatibility is unverified — a watch item for Day 7 (circuit breaker), not yet a confirmed problem.
 - **Immediate next step:** Day 2 — DynamoDB-backed transaction ledger (`TransactionManager`) + idempotency deduplication (`ConcurrentHashMap`), replacing the in-memory-only transaction.
+- **Handoff notes for whoever starts Day 2** (don't re-derive these — they're already decided):
+  - Run the Day 1 Health Check first (`.\mvnw.cmd test` + `docker ps`), per CLAUDE.md, before writing any Day 2 code.
+  - Put the new persistence code in a new `com.orchestra.saga.repository` package (e.g. `TransactionRepository`). Keep `SagaOrchestrator` focused on orchestration only — it should call the repository, not contain DynamoDB logic itself.
+  - `SagaTransaction` already has a `version` field and a copy constructor built specifically for the optimistic-locking update pattern (see the PDF, page 7: build a modified copy, bump its version, write with a condition that fails if the stored version has moved). Use that existing shape — it wasn't an accident.
+  - DynamoDB client must point at LocalStack, not real AWS: `endpointOverride(URI.create("http://localhost:4566"))`, a region (e.g. `us-east-1`), and a static/dummy `AwsBasicCredentials` — LocalStack doesn't validate the credential values, but the AWS SDK requires something non-empty.
+  - Table schema is already specified (PDF page 8) — don't redesign it: PK `transactionId`, SK `createdAt`, attributes `status`/`steps`/`version`/`ttl` (7-day auto-cleanup), GSI `status-index` (for querying all PENDING transactions).
+  - Idempotency dedup is a **separate, additional** layer from the DynamoDB ledger — an in-memory `ConcurrentHashMap<String, IdempotencyResult>` with `putIfAbsent`, used as a fast duplicate-request check. It doesn't replace DynamoDB as the source of truth; both exist together.
+  - Stay scoped to Day 2 only. Specifically do **not**: touch `ExecutorConfig`'s thread pool sizing (that's Day 9, needs real load-test data first), or start wiring real HTTP calls to Payment/Inventory/Fulfillment (that's Days 3-4) — even though having real persistence might make that feel like the natural next thing to do.
 
 ---
 
